@@ -7,6 +7,9 @@ import com.shopSphere.repository.ProductRepo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.CachePut;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 
 import java.util.Collections;
@@ -48,7 +51,7 @@ public class ProductService {
         Keys = method parameters (page, size)
         Values = method return value (Page<ProductDTO>)*/
 
-//        Code to implement caching
+//        Code to implement for caching (db changed to company)
         /*@Cacheable(value = "products") // cache by default (page & size act as cache keys)
     public Page<ProductDTO> getAllProducts(int page, int size) {
         Pageable pageable = PageRequest.of(page, size);
@@ -67,23 +70,80 @@ public class ProductService {
     }*/
     }
 
-    //    Create custom exception for Product Not Found
+    @Cacheable(value = "products", key = "#id")
     public Product getProductByID(Integer id) {
-        return repo.findById(id).orElseThrow(() -> new ProductNotFoundException("Product not Found"));
+        if (id == null || id <= 0) {
+            log.warn("Invalid product id requested: {}", id);
+            throw new IllegalArgumentException("Product id must be positive and not null");
+        }
+
+        log.info("Fetching product with id {}", id);
+
+        return repo.findById(id)
+                .orElseThrow(() -> {
+                    log.error("Product not found with id {}", id);
+                    return new ProductNotFoundException("Product not found with id: " + id);
+                });
     }
 
+
+    @CachePut(value = "products", key = "#id")
     public Product updateProductById(Integer id, Product product) {
-        Product ExistingProduct = repo.findById(id).orElseThrow(() -> new ProductNotFoundException("Product not Found"));
-        ExistingProduct.setPrice(product.getPrice());
-        ExistingProduct.setName(product.getName());
-        return repo.save(ExistingProduct);
+        if (id == null || id <= 0) {
+            log.warn("Invalid product id for update: {}", id);
+            throw new IllegalArgumentException("Product id must be positive and not null");
+        }
+        if (product == null) {
+            log.warn("Attempted to update product with null data for id {}", id);
+            throw new IllegalArgumentException("Product data cannot be null");
+        }
+
+        Product existingProduct = repo.findById(id)
+                .orElseThrow(() -> new ProductNotFoundException("Product not found with id: " + id));
+
+        // ✅ Update only non-null (and valid) fields
+        if (product.getName() != null && !product.getName().isBlank()) {
+            existingProduct.setName(product.getName());
+        }
+        if (product.getPrice() > 0) {
+            existingProduct.setPrice(product.getPrice());
+        }
+        if (product.getBrand() != null && !product.getBrand().isBlank()) {
+            existingProduct.setBrand(product.getBrand());
+        }
+        if (product.getCategory() != null && !product.getCategory().isBlank()) {
+            existingProduct.setCategory(product.getCategory());
+        }
+        if (product.getSubCategory() != null) {
+            existingProduct.setSubCategory(product.getSubCategory());
+        }
+        if (product.getDescription() != null) {
+            existingProduct.setDescription(product.getDescription());
+        }
+
+        Product updatedProduct = repo.save(existingProduct);
+        log.info("Product updated successfully with id {}", updatedProduct.getId());
+
+        return updatedProduct;
     }
 
+
+    @CacheEvict(value = "products", key = "#id")
     public String deleteProductByID(Integer id) {
-        if (repo.existsById(id)) {
-            repo.deleteById(id);
-            return "Product with ID " + id + " has been deleted successfully.";
-        } else throw new ProductNotFoundException("Product with ID " + id + " Not found.");
+        if (id == null || id <= 0) {
+            log.warn("Invalid product id requested for deletion: {}", id);
+            throw new IllegalArgumentException("Product id must be positive and not null");
+        }
+
+        if (!repo.existsById(id)) {
+            log.error("Product not found for deletion, id {}", id);
+            throw new ProductNotFoundException("Product with ID " + id + " not found.");
+        }
+
+        repo.deleteById(id);
+        log.info("Product with ID {} has been deleted successfully", id);
+
+        return "Product with ID " + id + " has been deleted successfully.";
     }
 
 
